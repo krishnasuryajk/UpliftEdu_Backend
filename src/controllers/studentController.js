@@ -37,9 +37,29 @@ class StudentController {
         [studentId]
       );
 
+      // Get chapters for each course
+      const Chapter = require('../models/Chapter');
+      const coursesWithChapters = await Promise.all(
+        result.rows.map(async (enrollment) => {
+          const chapters = await Chapter.findByCourse(enrollment.course_id, false);
+          return {
+            ...enrollment,
+            chapters: chapters.map(ch => ({
+              chapter_id: ch.chapter_id,
+              chapter_number: ch.chapter_number,
+              chapter_title: ch.chapter_title,
+              description: ch.description,
+              duration_hours: ch.duration_hours,
+              order_sequence: ch.order_sequence
+            })),
+            total_chapters: chapters.length
+          };
+        })
+      );
+
       res.json({
         success: true,
-        data: result.rows
+        data: coursesWithChapters
       });
     } catch (error) {
       next(error);
@@ -433,6 +453,18 @@ class StudentController {
         [studentId]
       );
 
+      // Get total chapters count across all enrolled courses
+      const chaptersCountResult = await db.query(
+        `SELECT COUNT(DISTINCT ch.chapter_id) as total_chapters
+         FROM enrollments e
+         JOIN courses c ON e.course_id = c.course_id
+         JOIN course_chapters ch ON c.course_id = ch.course_id
+         WHERE e.student_id = $1 
+           AND e.enrollment_status = 'confirmed'
+           AND ch.is_active = true`,
+        [studentId]
+      );
+
       // Get overall attendance
       const attendanceResult = await db.query(
         `SELECT 
@@ -495,7 +527,82 @@ class StudentController {
           attended_classes: parseInt(attendance.attended_classes),
           attendance_percentage: parseFloat(attendancePercentage),
           classes_today: parseInt(todayResult.rows[0].classes_today),
-          upcoming_classes: upcomingResult.rows
+          upcoming_classes: upcomingResult.rows,
+          total_chapters: parseInt(chaptersCountResult.rows[0].total_chapters)
+        }
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  // Get student notifications
+  static async getNotifications(req, res, next) {
+    try {
+      const userId = req.user.userId;
+      const { include_read = false, limit = 50 } = req.query;
+
+      const Notification = require('../models/Notification');
+      const notifications = await Notification.findByUserId(
+        userId,
+        include_read === 'true',
+        parseInt(limit)
+      );
+
+      const unreadCount = await Notification.getUnreadCount(userId);
+
+      res.json({
+        success: true,
+        data: {
+          notifications,
+          unread_count: unreadCount,
+          total: notifications.length
+        }
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  // Mark notification as read
+  static async markNotificationAsRead(req, res, next) {
+    try {
+      const userId = req.user.userId;
+      const { notification_id } = req.params;
+
+      const Notification = require('../models/Notification');
+      const notification = await Notification.markAsRead(notification_id, userId);
+
+      if (!notification) {
+        return res.status(404).json({
+          success: false,
+          message: 'Notification not found'
+        });
+      }
+
+      res.json({
+        success: true,
+        message: 'Notification marked as read',
+        data: notification
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  // Mark all notifications as read
+  static async markAllNotificationsAsRead(req, res, next) {
+    try {
+      const userId = req.user.userId;
+
+      const Notification = require('../models/Notification');
+      const count = await Notification.markAllAsRead(userId);
+
+      res.json({
+        success: true,
+        message: `Marked ${count} notifications as read`,
+        data: {
+          marked_count: count
         }
       });
     } catch (error) {

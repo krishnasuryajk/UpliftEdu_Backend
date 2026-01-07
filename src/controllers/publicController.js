@@ -62,10 +62,15 @@ class PublicController {
         [course_id]
       );
 
+      // Get course chapters
+      const Chapter = require('../models/Chapter');
+      const chapters = await Chapter.findByCourse(course_id, false);
+
       res.json({
         success: true,
         data: {
           course: courseResult.rows[0],
+          chapters: chapters,
           upcoming_batches: batchesResult.rows
         }
       });
