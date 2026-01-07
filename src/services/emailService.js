@@ -2,8 +2,6 @@
 // ==================== src/services/emailService.js (ENHANCED) ====================
 const nodemailer = require('nodemailer');
 const EmailTemplates = require('./emailTemplates');
-const router = express.Router();
-const PasswordResetController = require('../controllers/passwordResetController');
 
 const transporter = nodemailer.createTransport({
   host: process.env.EMAIL_HOST,
@@ -58,10 +56,6 @@ class EmailService {
     const html = EmailTemplates.passwordReset(resetUrl);
     await this.sendEmail(email, '🔐 Password Reset Request', html);
   }
-  static async sendPasswordResetEmail(email, resetUrl) {
-  const html = EmailTemplates.passwordReset(resetUrl);
-  await this.sendEmail(email, '🔐 Password Reset Request', html);
-}
 
 }
 

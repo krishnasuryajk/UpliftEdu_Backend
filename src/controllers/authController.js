@@ -1,4 +1,5 @@
 const AuthService = require('../services/authService');
+const { AuthenticationError } = require('../utils/errors');
 
 class AuthController {
   
@@ -6,19 +7,68 @@ class AuthController {
     try {
       const { email, password } = req.body;
 
-      if (!email || !password) {
-        return res.status(400).json({
-          success: false,
-          message: 'Email and password are required'
-        });
-      }
-
       const result = await AuthService.login(email, password);
 
       res.json({
         success: true,
         message: 'Login successful',
         data: result
+      });
+    } catch (error) {
+      // Convert generic errors to AuthenticationError for security
+      if (error.message === 'Invalid credentials' || error.message.includes('credentials')) {
+        return next(new AuthenticationError('Invalid email or password'));
+      }
+      next(error);
+    }
+  }
+
+  static async refreshToken(req, res, next) {
+    try {
+      const { refreshToken } = req.body;
+
+      const result = await AuthService.refreshToken(refreshToken);
+
+      res.json({
+        success: true,
+        message: 'Token refreshed successfully',
+        data: result
+      });
+    } catch (error) {
+      if (error.message.includes('refresh token')) {
+        return next(new AuthenticationError('Invalid or expired refresh token'));
+      }
+      next(error);
+    }
+  }
+
+  static async logout(req, res, next) {
+    try {
+      const { refreshToken } = req.body;
+      const userId = req.user?.userId;
+
+      if (refreshToken) {
+        await AuthService.logout(refreshToken);
+      }
+
+      res.json({
+        success: true,
+        message: 'Logout successful'
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async logoutAll(req, res, next) {
+    try {
+      const userId = req.user.userId;
+
+      await AuthService.logoutAllDevices(userId);
+
+      res.json({
+        success: true,
+        message: 'Logged out from all devices successfully'
       });
     } catch (error) {
       next(error);
@@ -30,27 +80,16 @@ class AuthController {
       const { oldPassword, newPassword } = req.body;
       const userId = req.user.userId;
 
-      if (!oldPassword || !newPassword) {
-        return res.status(400).json({
-          success: false,
-          message: 'Old password and new password are required'
-        });
-      }
-
-      if (newPassword.length < 8) {
-        return res.status(400).json({
-          success: false,
-          message: 'Password must be at least 8 characters long'
-        });
-      }
-
       await AuthService.changePassword(userId, oldPassword, newPassword);
 
       res.json({
         success: true,
-        message: 'Password changed successfully'
+        message: 'Password changed successfully. Please login again with your new password.'
       });
     } catch (error) {
+      if (error.message.includes('incorrect')) {
+        return next(new AuthenticationError('Current password is incorrect'));
+      }
       next(error);
     }
   }
@@ -59,15 +98,25 @@ class AuthController {
     try {
       const { userId, role } = req.user;
 
-      let profileTable = '';
-      switch (role) {
-        case 'student': profileTable = 'students'; break;
-        case 'mentor': profileTable = 'mentors'; break;
-        case 'sales': profileTable = 'sales_team'; break;
-        case 'admin': profileTable = 'admins'; break;
+      // Whitelist of allowed table names to prevent SQL injection
+      const allowedTables = {
+        'student': 'students',
+        'mentor': 'mentors',
+        'sales': 'sales_team',
+        'admin': 'admins'
+      };
+
+      const profileTable = allowedTables[role];
+      
+      if (!profileTable) {
+        return res.status(400).json({
+          success: false,
+          message: 'Invalid user role'
+        });
       }
 
       const db = require('../config/database');
+      // Use whitelisted table name - safe from SQL injection
       const result = await db.query(
         `SELECT u.user_id, u.email, u.role, p.*
          FROM users u
